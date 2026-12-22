@@ -1,0 +1,104 @@
+import { useEffect, useMemo, useRef } from 'react';
+import type { Datos } from '../datos';
+import { TACTIL, alternarAereo, alternarRapido, entrada, setUi, useUi } from '../entrada';
+
+const ZONAS: Record<string, string> = {
+  verde: '#9bb36e', bosque: '#7d9460', piscina: '#6cc3e3', deporte: '#c9c2b0', plaza: '#e3d6b8',
+  aparcamiento: '#c8c1b4', cementerio: '#bfb39c', cultivo: '#e2d2a4',
+};
+
+function dibujarPlano(d: Datos) {
+  const c = d.casco, W = (c.nx - 1) * c.paso, H = (c.nz - 1) * c.paso;
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const g = cv.getContext('2d')!;
+  const X = (x: number) => x - c.x0, Z = (z: number) => z - c.z0;
+  const poli = (p: number[]) => { g.beginPath(); for (let k = 0; k < p.length; k += 2) g[k ? 'lineTo' : 'moveTo'](X(p[k]), Z(p[k + 1])); g.closePath(); };
+  g.fillStyle = '#efe4cc'; g.fillRect(0, 0, W, H);
+  for (const z of d.zonas) { const col = ZONAS[z.tipo]; if (!col) continue; g.fillStyle = col; poli(z.p); g.fill(); }
+  g.fillStyle = '#86a35a';
+  for (const [x, z, r] of d.arboles ?? []) { g.beginPath(); g.arc(X(x), Z(z), r * 0.8, 0, 7); g.fill(); }
+  g.strokeStyle = '#9fc3d8'; g.lineWidth = 2;
+  for (const cau of d.cauces) { g.beginPath(); for (let k = 0; k < cau.p.length; k += 3) g[k ? 'lineTo' : 'moveTo'](X(cau.p[k]), Z(cau.p[k + 2])); g.stroke(); }
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  for (const cl of d.calles) {
+    g.strokeStyle = cl.tipo === 'track' || cl.tipo === 'path' || cl.tipo === 'footway' ? '#d8c8a6' : '#ffffff';
+    g.lineWidth = cl.ancho;
+    g.beginPath(); for (let k = 0; k < cl.p.length; k += 3) g[k ? 'lineTo' : 'moveTo'](X(cl.p[k]), Z(cl.p[k + 2])); g.stroke();
+  }
+  for (const e of d.edificios) {
+    g.fillStyle = e.uso === 'industrial' || e.uso === 'agricola' ? '#b9ad99' : '#c79a7a';
+    poli(e.p); g.fill();
+  }
+  return cv;
+}
+
+export function Mapa({ datos }: { datos: Datos }) {
+  const grande = useUi((u) => u.mapa), dentro = useUi((u) => u.dentro), aereo = useUi((u) => u.aereo), rapido = useUi((u) => u.rapido);
+  const plano = useMemo(() => dibujarPlano(datos), [datos]);
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    let f = 0;
+    const c = datos.casco;
+    const pintar = () => {
+      f = requestAnimationFrame(pintar);
+      const cv = ref.current;
+      if (!cv) return;
+      const g = cv.getContext('2d')!, dpr = devicePixelRatio || 1;
+      const w = cv.clientWidth, h = cv.clientHeight;
+      if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, w, h);
+      const px = entrada.x - c.x0, pz = entrada.z - c.z0;
+      let esc: number, ox: number, oz: number;
+      if (grande) {
+        esc = Math.min(w / plano.width, h / plano.height);
+        ox = (w - plano.width * esc) / 2; oz = (h - plano.height * esc) / 2;
+      } else {
+        esc = w / 220;
+        ox = w / 2 - px * esc; oz = h / 2 - pz * esc;
+      }
+      g.imageSmoothingEnabled = true;
+      g.drawImage(plano, ox, oz, plano.width * esc, plano.height * esc);
+      if (grande) {
+        g.font = '600 13px system-ui, sans-serif'; g.textAlign = 'center';
+        const puestos: [number, number, number][] = [];
+        for (const p of datos.pois) {
+          if (p.tipo === 'place=village' || p.tipo === 'tourism=attraction') continue;
+          const x = ox + (p.x - c.x0) * esc, y = oz + (p.z - c.z0) * esc;
+          g.fillStyle = '#2e261d'; g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill();
+          const mw = g.measureText(p.nombre).width / 2 + 3;
+          let ty = y - 8;
+          while (puestos.some(([px, py, pw]) => Math.abs(px - x) < pw + mw && Math.abs(py - ty) < 15)) ty += 15;
+          puestos.push([x, ty, mw]);
+          g.lineWidth = 3; g.strokeStyle = 'rgba(255,250,240,0.9)'; g.strokeText(p.nombre, x, ty);
+          g.fillText(p.nombre, x, ty);
+        }
+      }
+      const x = ox + px * esc, y = oz + pz * esc;
+      g.save(); g.translate(x, y); g.rotate(-entrada.yaw);
+      g.fillStyle = '#d2452f'; g.strokeStyle = '#fff'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(0, -9); g.lineTo(6.5, 7); g.lineTo(0, 3.5); g.lineTo(-6.5, 7); g.closePath(); g.fill(); g.stroke();
+      g.restore();
+    };
+    pintar();
+    return () => cancelAnimationFrame(f);
+  }, [datos, plano, grande]);
+  if (!dentro) return null;
+  const parar = (e: React.PointerEvent) => e.stopPropagation();
+  return (
+    <>
+      <div className={grande ? 'mapa grande' : 'mapa'} onPointerDown={parar} onClick={() => setUi({ mapa: !grande })}>
+        <canvas ref={ref} />
+        {!grande && <span className="norte">N</span>}
+        {grande && <span className="cerrar">{TACTIL ? 'Toca para cerrar' : 'M o clic para cerrar'}</span>}
+      </div>
+      <button className="aereo" onPointerDown={parar} onClick={(e) => { e.stopPropagation(); alternarAereo(); }}>
+        {aereo ? 'Bajar a la calle' : 'Vista aérea'}{TACTIL ? '' : ' (V)'}
+      </button>
+      <button className={rapido ? 'aereo rapido activo' : 'aereo rapido'} onPointerDown={parar} onClick={(e) => { e.stopPropagation(); alternarRapido(); }}>
+        {rapido ? 'Ir andando' : 'Ir rápido'}{TACTIL ? '' : ' (R)'}
+      </button>
+    </>
+  );
+}

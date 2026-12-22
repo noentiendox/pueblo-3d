@@ -1,0 +1,126 @@
+import { useEffect, useRef, useState } from 'react';
+import { Canvas } from '@react-three/fiber';
+import { cargarDatos, type Datos } from './datos';
+import { SENS_DEDO, SENS_RATON, TACTIL, capturarRaton, entrada, getUi, girar, setUi, useUi, ventanaAbierta } from './entrada';
+import { Mundo } from './mundo/Mundo';
+import { Mapa } from './ui/Mapa';
+
+export default function App() {
+  const [datos, setDatos] = useState<Datos | null>(null);
+  useEffect(() => {
+    cargarDatos().then((d) => { setDatos(d); setUi({ cargado: true }); }, (e) => setUi({ error: String(e) }));
+  }, []);
+  return (
+    <>
+      {datos && (
+        <Canvas shadows={!TACTIL} dpr={[1, TACTIL ? 1.5 : 2]} camera={{ fov: TACTIL ? 72 : 68, near: 0.1, far: 9000 }}
+          gl={{ antialias: true, powerPreference: 'high-performance' }}>
+          <Mundo datos={datos} />
+        </Canvas>
+      )}
+      {TACTIL ? <MandosTactiles /> : <RatonEscritorio />}
+      <Rotulo />
+      {datos && <Mapa datos={datos} />}
+      {datos && <Creditos texto={datos.attribution.texto} />}
+      <Entrada />
+    </>
+  );
+}
+
+function Entrada() {
+  const dentro = useUi((u) => u.dentro), cargado = useUi((u) => u.cargado), error = useUi((u) => u.error);
+  if (dentro) return null;
+  const entrar = () => {
+    if (!cargado) return;
+    if (!TACTIL) capturarRaton();
+    else document.documentElement.requestFullscreen?.().catch(() => {});
+    setUi({ dentro: true });
+  };
+  return (
+    <div className="entrada" onClick={entrar}>
+      <div className="tarjeta">
+        <h1>Pueblo 3D</h1>
+        <p className="sub">demo</p>
+        <p>Un pueblo generado a partir de datos abiertos.</p>
+        <button disabled={!cargado}>{error ? 'No se han podido cargar los datos' : cargado ? 'Entrar' : 'Cargando…'}</button>
+        <p className="nota">Datos: Catastro, IGN y OpenStreetMap.</p>
+      </div>
+    </div>
+  );
+}
+
+function RatonEscritorio() {
+  const dentro = useUi((u) => u.dentro), raton = useUi((u) => u.raton), ventana = false;
+  useEffect(() => {
+    const mover = (e: MouseEvent) => { if (document.pointerLockElement) girar(e.movementX, e.movementY, SENS_RATON); };
+    const cambio = () => {
+      const capturado = !!document.pointerLockElement;
+      setUi({ raton: capturado });
+      if (!capturado && !ventanaAbierta()) setUi({ dentro: false });
+    };
+    const clic = (e: MouseEvent) => {
+      if ((e.target as Element | null)?.tagName === 'CANVAS' && getUi().dentro && !ventanaAbierta()) capturarRaton();
+    };
+    addEventListener('mousemove', mover);
+    addEventListener('mousedown', clic);
+    document.addEventListener('pointerlockchange', cambio);
+    return () => { removeEventListener('mousemove', mover); removeEventListener('mousedown', clic); document.removeEventListener('pointerlockchange', cambio); };
+  }, []);
+  if (!dentro || raton || ventana) return null;
+  return <div className="aviso-raton">Haz clic para mirar con el ratón</div>;
+}
+
+function MandosTactiles() {
+  const dentro = useUi((u) => u.dentro);
+  const joy = useRef<{ id: number; x: number; y: number } | null>(null);
+  const mira = useRef<{ id: number; x: number; y: number } | null>(null);
+  const [pomo, setPomo] = useState<{ x: number; y: number; dx: number; dy: number } | null>(null);
+  const R = 56;
+  if (!dentro) return null;
+  const abajo = (e: React.PointerEvent) => {
+    (e.target as Element).setPointerCapture(e.pointerId);
+    if (e.clientX < innerWidth / 2 && !joy.current) {
+      joy.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      setPomo({ x: e.clientX, y: e.clientY, dx: 0, dy: 0 });
+    } else if (!mira.current) mira.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  };
+  const mueve = (e: React.PointerEvent) => {
+    const j = joy.current, m = mira.current;
+    if (j && e.pointerId === j.id) {
+      let dx = e.clientX - j.x, dy = e.clientY - j.y;
+      const l = Math.hypot(dx, dy);
+      if (l > R) { dx *= R / l; dy *= R / l; }
+      entrada.joyX = dx / R; entrada.joyY = dy / R;
+      setPomo({ x: j.x, y: j.y, dx, dy });
+    } else if (m && e.pointerId === m.id) {
+      girar(e.clientX - m.x, e.clientY - m.y, SENS_DEDO);
+      m.x = e.clientX; m.y = e.clientY;
+    }
+  };
+  const arriba = (e: React.PointerEvent) => {
+    if (joy.current?.id === e.pointerId) { joy.current = null; entrada.joyX = entrada.joyY = 0; setPomo(null); }
+    if (mira.current?.id === e.pointerId) mira.current = null;
+  };
+  return (
+    <div className="tactil" onPointerDown={abajo} onPointerMove={mueve} onPointerUp={arriba} onPointerCancel={arriba}>
+      {pomo
+        ? <div className="joy" style={{ left: pomo.x, top: pomo.y }}><div className="pomo" style={{ transform: `translate(${pomo.dx}px, ${pomo.dy}px)` }} /></div>
+        : <div className="joy fantasma"><div className="pomo" /></div>}
+    </div>
+  );
+}
+
+function Rotulo() {
+  const lugar = useUi((u) => u.lugar), dentro = useUi((u) => u.dentro);
+  if (!dentro || !lugar) return null;
+  return <div className="rotulo">{lugar}</div>;
+}
+
+function Creditos({ texto }: { texto: string }) {
+  const [abierto, setAbierto] = useState(false);
+  return (
+    <div className={`creditos${abierto ? ' abierto' : ''}`} onClick={(e) => { e.stopPropagation(); setAbierto(!abierto); }}>
+      {abierto ? texto : '© Catastro · IGN (CC BY 4.0) · OpenStreetMap (ODbL)'}
+    </div>
+  );
+}
