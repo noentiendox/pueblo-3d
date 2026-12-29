@@ -1,13 +1,15 @@
 {
   "name": "pueblo-3d",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "datos": "python3 scripts/fetch.py && python3 scripts/build.py"
+    "datos": "node scripts/datos.mjs datos",
+    "pueblo": "node scripts/datos.mjs pueblo",
+    "fachadas": "node scripts/datos.mjs fachadas"
   },
   "dependencies": {
     "@react-three/fiber": "^9.8.2",
@@ -25,5 +27,8 @@
     "vite": "^8.3.4"
   },
   "author": "noentiendox",
-  "license": "PolyForm-Noncommercial-1.0.0"
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "engines": {
+    "node": ">=20.19"
+  }
 }

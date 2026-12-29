@@ -1,17 +1,30 @@
+import { ASFALTO, HORMIGON, LOSAS, TIERRA } from './aparejo';
 import { alturaSuelo, azar, type Calle, type Datos } from '../datos';
 import { Malla, matiz, type V3 } from './malla';
 
+
+/** El hormigón de las calles, con el tono pardo que tiene de verdad. */
+const CASCO = '#b1a898';
+
+/** Firmes de OSM que son de piedra: van con losas. */
+const PIEDRA = new Set(['sett', 'cobblestone', 'paving_stones', 'unhewn_cobblestone', 'stone']), LOSA = '#a39a8c';
+
+/** Firme por tipo de vía. Las calles del casco son de hormigón; las pistas, de tierra. */
 function firme(c: Calle): { color: string; sobre: number } {
   if (c.firme === 'asphalt' || c.tipo === 'primary' || c.tipo === 'tertiary') return { color: '#6f6b66', sobre: 0.16 };
-  if (c.tipo === 'residential' || c.tipo === 'living_street' || c.tipo === 'pedestrian') return { color: '#b9b5ad', sobre: 0.13 };
+  if (c.tipo === 'residential' || c.tipo === 'living_street' || c.tipo === 'pedestrian') return { color: CASCO, sobre: 0.13 };
   if (c.tipo === 'service') return { color: '#a39985', sobre: 0.11 };
-  return { color: '#bfa780', sobre: 0.09 };
+  return { color: '#bfa780', sobre: 0.09 }; // track, path, footway
 }
 
-const ENLOSADA = /Iglesia|Plaza/;
 
+/**
+ * Cinta de cada calle pegada al terreno: se remuestrea cada 2,5 m a lo largo y en tres puntos a lo
+ * ancho para seguir las facetas del suelo (que van a 5 m) sin despegarse.
+ */
 export function mallaCalles(d: Datos): Malla {
   const m = new Malla();
+  // Cruces de carreteras: los extremos de una que caen sobre otra. Ahí no se pintan líneas.
   const carreteras = d.calles.filter((c) => c.tipo === 'primary' || c.tipo === 'tertiary');
   const cruces: [number, number][] = [];
   for (const c of carreteras) for (const k of [0, c.p.length - 3]) {
@@ -19,7 +32,7 @@ export function mallaCalles(d: Datos): Malla {
     if (carreteras.some((o) => o !== c && cercaDe(o, x, z, o.ancho / 2 + 3))) cruces.push([x, z]);
   }
   for (const c of d.calles) {
-    const losas = ENLOSADA.test(c.nombre ?? '');
+    const losas = PIEDRA.has(c.firme ?? '');
     const ancho = losas ? [-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1] : [-1, -0.5, 0, 0.5, 1];
     const pts: [number, number][] = [];
     for (let k = 0; k < c.p.length; k += 3) pts.push([c.p[k], c.p[k + 2]]);
@@ -31,7 +44,8 @@ export function mallaCalles(d: Datos): Malla {
     }
     muestras.push(pts[pts.length - 1]);
     if (muestras.length < 2) continue;
-    const { color, sobre: base } = firme(c);
+    const { sobre: base } = firme(c), color = losas ? LOSA : firme(c).color;
+    // Las losas, un poco por encima: donde se cruzan con otra calle a la misma altura se peleaban por pintarse
     const sobre = base + (losas ? 0.03 : 0);
     const semi = c.ancho / 2;
     const filas: V3[][] = muestras.map((p, k) => {
@@ -43,13 +57,24 @@ export function mallaCalles(d: Datos): Malla {
         return [x, alturaSuelo(d, x, z) + sobre, z];
       });
     });
+    // despiece del firme (aparejo.ts): metros a lo largo y a lo ancho desde el eje
+    const tipo = losas ? LOSAS : color === '#6f6b66' ? ASFALTO : color === CASCO || color === '#a39985' ? HORMIGON : TIERRA;
+    const sitio = new Map<V3, [number, number]>();
+    let largo = azar(c.id) * 4;
+    filas.forEach((fila, k) => {
+      if (k) largo += Math.hypot(muestras[k][0] - muestras[k - 1][0], muestras[k][1] - muestras[k - 1][1]);
+      fila.forEach((v, f) => sitio.set(v, [largo, ancho[f] * semi]));
+    });
     for (let k = 0; k + 1 < filas.length; k++) {
+      m.aspecto = (v) => [...sitio.get(v)!, tipo, semi];
       for (let f = 0; f + 1 < ancho.length; f++) {
-        const col = losas ? (k % 9 === 4 ? matiz('#b27f6c', azar(k * 7 + f), 0.06) : matiz('#a29b92', azar(c.id * 131 + k * 17 + f * 3), 0.13))
-          : matiz(color, azar(c.id * 131 + k), 0.03);
+        // Losas: pizarra azulada, el despiece lo pone el sombreador; hormigón: casi uniforme
+        const col = matiz(color, azar(c.id * 131 + k), 0.03);
         m.quad(filas[k][f], filas[k][f + 1], filas[k + 1][f + 1], filas[k + 1][f], col, [0, 1, 0]);
       }
     }
+    m.aspecto = null;
+    // Marcas viales de las carreteras: líneas blancas de borde seguidas y eje a trazos
     if (c.tipo === 'primary' || c.tipo === 'tertiary') {
       let acc = 0;
       for (let k = 0; k + 1 < muestras.length; k++) {

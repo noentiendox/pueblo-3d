@@ -1,5 +1,10 @@
 import type { Segmento } from './edificios';
 
+/**
+ * Choque con las paredes en planta (2D): el jugador es un círculo y las paredes, los lados de las
+ * plantas del Catastro. Sin motor de físicas: los segmentos van en una rejilla de celdas de 8 m y en
+ * cada paso solo se miran los de alrededor.
+ */
 const CELDA = 8;
 
 export class Paredes {
@@ -24,7 +29,9 @@ export class Paredes {
     return r;
   }
 
+  /** Mueve el círculo de (x, z) a (x+dx, z+dz) y lo saca de las paredes, deslizando por ellas. */
   mover(x: number, z: number, dx: number, dz: number, radio: number): [number, number] {
+    // Pasos cortos: a más de medio radio por paso se podría saltar una pared fina.
     const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (radio * 0.5)));
     for (let p = 0; p < n; p++) {
       x += dx / n; z += dz / n;

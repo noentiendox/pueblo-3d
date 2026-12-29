@@ -43,7 +43,7 @@ test('los rótulos del plano de Pedraza caben en escritorio y móvil', async t =
       const escena = await datos.then(res => res.json());
       assert.equal(escena.origen.nombre, 'Pedraza');
       await page.waitForFunction(() => window.__perf?.triangulos > 0);
-      await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+      await page.getByRole('button', { name: 'Entrar al pueblo', exact: true }).click();
       if (perfil === 'movil') await page.locator('.mapa').tap();
       else await page.keyboard.press('m');
       await page.waitForFunction(nombres => nombres.every(n => window.rotulosMapa[n]), nombres);

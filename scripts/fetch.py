@@ -10,14 +10,15 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(RAIZ, 'data', 'raw')
 UA = 'pueblo3d/0.1'
 
-CONFIG = json.load(open(os.path.join(RAIZ, 'config.json')))
+CONFIG = json.load(open(os.path.join(RAIZ, 'config.json'), encoding='utf-8'))
 S, N, W, E = (CONFIG['casco'][k] for k in ('sur', 'norte', 'oeste', 'este'))
 MS, MN, MW, ME = (CONFIG['entorno'][k] for k in ('sur', 'norte', 'oeste', 'este'))
 
 OVERPASS = [
-    'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
     'https://overpass-api.de/api/interpreter',
     'https://overpass.kumi.systems/api/interpreter',
+    'https://overpass.private.coffee/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ]
 
 
@@ -142,13 +143,22 @@ out geom;"""
                 return
             except Exception as ex:
                 ultimo = ex
+        print('  Los servidores de OpenStreetMap están ocupados; se vuelve a probar en un momento')
         time.sleep(15 * (ronda + 1))
-    raise RuntimeError(f'Ningún servidor Overpass respondió: {ultimo}')
+    raise RuntimeError(f'Los servidores de OpenStreetMap no responden ahora mismo. Prueba dentro de un rato con «npm run datos»: lo demás ya está bajado. ({ultimo})')
 
 
 def main():
-    force = '--force' in sys.argv
     os.makedirs(RAW, exist_ok=True)
+    zona, marca = [S, N, W, E, MS, MN, MW, ME], os.path.join(RAW, 'zona.json')
+    # si se cambia de pueblo, lo descargado del anterior ya no vale (la marca se pone al empezar: vale para seguir)
+    antes = [os.path.join(RAW, n) for n in os.listdir(RAW) if os.path.isfile(os.path.join(RAW, n))]
+    if antes and not (os.path.exists(marca) and json.load(open(marca)) == zona):
+        print('La zona ha cambiado: se descarga todo otra vez')
+        for ruta in antes:
+            os.remove(ruta)
+    json.dump(zona, open(marca, 'w'))
+    force = '--force' in sys.argv
     catastro('BuildingPart', 'catastro_partes.gml', force)
     catastro('Building', 'catastro_edificios.gml', force)
     catastro('CadastralParcel', 'catastro_parcelas.gml', force, 5, 5, servicio='CP')

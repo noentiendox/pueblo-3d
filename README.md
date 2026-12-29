@@ -2,62 +2,83 @@
 
 por noentiendox
 
-Demo de un pueblo en 3D para pasear desde el navegador, generado entero a partir de datos abiertos:
-Catastro, IGN y OpenStreetMap. No lleva modelos 3D ni texturas: casas, tejados, fachadas, calles,
-relieve y árboles salen del código.
+Un pueblo de verdad en 3D para pasear desde el navegador, en el ordenador o en el móvil. Sale todo de datos
+abiertos (Catastro, IGN y OpenStreetMap): no hay modelos ni texturas, lo dibuja el código. Tiene día y noche según
+la hora real, farolas, sombras, árboles, tejas, piedra y hierba.
 
-El ejemplo es Pedraza (Segovia). Se puede generar cualquier otro pueblo de España cambiando `config.json`.
+El ejemplo es Pedraza (Segovia), pero la gracia es que pongas el tuyo.
 
-## Stack
+## Verlo
 
-| Parte | Tecnología |
-|---|---|
-| Datos | Python (librería estándar + Pillow) |
-| Web | TypeScript, GLSL, Three.js, React Three Fiber, React, Vite |
-
-## Arrancar
-
-Hace falta Node 20 o más.
+Necesitas [Node](https://nodejs.org) 22 (o 20.19 en adelante).
 
 ```sh
+git clone https://github.com/noentiendox/pueblo-3d
+cd pueblo-3d
 npm install
 npm run dev
 ```
 
-Controles: WASD o flechas para andar, ratón para mirar, Mayús para correr, V para la vista aérea,
-R para ir rápido y M para el plano. En el móvil, joystick a la izquierda y arrastrar a la derecha.
+Abre la dirección que sale en la terminal.
 
-## Otro pueblo
+| | |
+|---|---|
+| Ordenador | WASD o flechas para andar, ratón para mirar, Mayús para correr |
+| Móvil | un dedo a la izquierda anda, otro a la derecha mira |
+| V · R · M | vista aérea · ir rápido · plano |
 
-1. Edita `config.json`: nombre, recuadro del casco (`casco`, unos 700 × 700 m) y del horizonte
-   (`entorno`, unos 8 × 8 km), en grados.
-2. `npm run datos` (hace falta Python 3 con Pillow). Descarga a `data/raw/` y genera `public/data/`.
-3. `npm run dev`.
+## Poner tu pueblo
 
-Opcional: `python3 scripts/fachadas.py` baja las fotos de fachada del Catastro para orientar las fachadas.
+Necesitas también [Python](https://www.python.org/downloads/) 3.9 o más. Y ya está, una línea:
 
-## Estructura
-
-```
-config.json          zona a generar
-scripts/fetch.py     descarga Catastro (WFS INSPIRE), MDT y ortofoto del IGN, y OpenStreetMap
-scripts/build.py     cruza las fuentes y genera public/data/pueblo.json y terreno.bin
-src/datos.ts         carga de los datos y altura del suelo
-src/mundo/           escena: terreno, edificios, calles, tapias, árboles, mobiliario, jugador
-src/ui/              plano
+```sh
+npm run pueblo "Candelario, Salamanca"
+npm run dev
 ```
 
-Ejes: x hacia el este, y hacia arriba, z hacia el sur, en metros. El origen es el centro de la zona.
+Busca el pueblo, descarga los datos (de 5 a 10 minutos, según lo ocupados que estén los servidores) y lo monta. Si se
+corta, `npm run datos` sigue por donde iba. No hace falta ninguna clave, ni registrarse, ni una IA.
 
-## Fuentes y licencias
+Si se queda corto, pon los metros hacia cada lado: `npm run pueblo "Candelario, Salamanca" 500`. Lo demás se cambia
+en `config.json`, y luego `npm run datos`:
 
-| Fuente | Qué aporta | Licencia |
-|---|---|---|
-| Catastro (INSPIRE) | Planta y plantas de cada edificio, parcelas | Uso libre citando a la D.G. del Catastro |
-| IGN MDT 5 m y 25 m | Relieve | CC BY 4.0 · © IGN |
-| IGN PNOA | Color de tejados y suelo, árboles | CC BY 4.0 · © IGN |
-| OpenStreetMap | Calles, nombres, usos del suelo | ODbL · © colaboradores de OpenStreetMap |
+| | |
+|---|---|
+| `nombre`, `sitio` | lo que pone en la portada |
+| `piedra` | cuántas casas son de piedra, de 0 a 1; el resto, enfoscadas |
+| `inicio` | opcional, dónde empiezas: `[x, z, rumbo]` |
+| `casco`, `entorno` | los recuadros del pueblo y del horizonte, en grados |
 
-El código es © 2026 noentiendox, con licencia [PolyForm Noncommercial 1.0.0](LICENSE.md): se puede usar, estudiar y modificar
-sin fines comerciales; para cualquier uso comercial hace falta permiso. Los datos de `public/data/` derivan de
-esas fuentes y mantienen sus licencias.
+No funciona en Navarra ni en el País Vasco, que tienen su propio catastro. En Canarias no lo he probado.
+
+## Que se parezca de verdad
+
+Con lo anterior tienes las calles, las casas y el relieve en su sitio, pero las fachadas son inventadas: ningún dato
+abierto dice de qué color es la puerta de tu vecina. Eso se hace a mano, y es donde ayuda una IA de las que trabajan
+en la carpeta del proyecto (Claude Code, Codex, Cursor…). Yo lo hago así:
+
+1. Paseo por el pueblo con `npm run dev` y, cuando veo algo mal, pulso **N** y escribo qué es: «esta casa es blanca,
+   con la puerta verde y dos balcones». Se guarda con una captura y la casa a la que miraba.
+2. Le digo a la IA: **«lee las notas y hazlas»**. En [AGENTS.md](AGENTS.md) tiene explicado cómo va todo.
+3. Recargo, miro y vuelta a empezar.
+
+Un par de consejos: ve calle a calle, no todo de golpe. Pásale fotos tuyas de las fachadas, que acierta mucho más que
+si se lo cuentas. Y cuando diga que ya está, mira tú.
+
+`npm run fachadas` baja además las fotos de fachada que tiene el Catastro, para que la IA las mire. Se quedan en tu
+ordenador, no las subas.
+
+## Publicarlo
+
+`npm run build` deja la web en `dist/`. Es una carpeta de ficheros sueltos: vale cualquier sitio (Cloudflare Pages,
+Netlify, GitHub Pages…). Las notas solo existen en tu ordenador, no se publican.
+
+## Licencias
+
+El código es © 2026 noentiendox, con licencia [PolyForm Noncommercial 1.0.0](LICENSE.md): puedes usarlo y cambiarlo
+sin fines comerciales; para lo demás, pregunta. Los datos de `public/data/` siguen siendo de quien son, y hay que
+citarlos (los créditos ya salen abajo a la derecha, no los quites):
+
+- Edificios y parcelas: © Dirección General del Catastro.
+- Relieve y ortofoto: © Instituto Geográfico Nacional, CC BY 4.0.
+- Calles y nombres: © colaboradores de OpenStreetMap, ODbL.

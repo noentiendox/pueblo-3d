@@ -2,6 +2,11 @@ import { useEffect, useMemo, useRef } from 'react';
 import type { Datos } from '../datos';
 import { TACTIL, alternarAereo, alternarRapido, entrada, setUi, useUi } from '../entrada';
 
+/**
+ * Plano del casco dibujado una vez (1 px = 1 m) y, encima, la flecha del jugador. En pequeño es
+ * un minimapa redondo que sigue al jugador con el norte arriba; al tocarlo (o con M) se abre el
+ * plano entero con los nombres de los sitios.
+ */
 const ZONAS: Record<string, string> = {
   verde: '#9bb36e', bosque: '#7d9460', piscina: '#6cc3e3', deporte: '#c9c2b0', plaza: '#e3d6b8',
   aparcamiento: '#c8c1b4', cementerio: '#bfb39c', cultivo: '#e2d2a4',
@@ -27,7 +32,7 @@ function dibujarPlano(d: Datos) {
     g.beginPath(); for (let k = 0; k < cl.p.length; k += 3) g[k ? 'lineTo' : 'moveTo'](X(cl.p[k]), Z(cl.p[k + 2])); g.stroke();
   }
   for (const e of d.edificios) {
-    g.fillStyle = e.uso === 'industrial' || e.uso === 'agricola' ? '#b9ad99' : '#c79a7a';
+    g.fillStyle = e.especial === 'iglesia' ? '#8a4b32' : e.especial ? '#b06a48' : e.uso === 'industrial' || e.uso === 'agricola' ? '#b9ad99' : '#c79a7a';
     poli(e.p); g.fill();
   }
   return cv;
@@ -38,14 +43,18 @@ export function Mapa({ datos }: { datos: Datos }) {
   const plano = useMemo(() => dibujarPlano(datos), [datos]);
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    let f = 0;
+    let f = 0, clave = '';
     const c = datos.casco;
     const pintar = () => {
       f = requestAnimationFrame(pintar);
       const cv = ref.current;
       if (!cv) return;
-      const g = cv.getContext('2d')!, dpr = devicePixelRatio || 1;
-      const w = cv.clientWidth, h = cv.clientHeight;
+      const dpr = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
+      // quieto no se repinta: cada vez hay que copiar el plano entero y en el teléfono se nota
+      const k = [entrada.x.toFixed(1), entrada.z.toFixed(1), entrada.yaw.toFixed(2), w, h, dpr].join();
+      if (k === clave) return;
+      clave = k;
+      const g = cv.getContext('2d')!;
       if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
@@ -55,14 +64,14 @@ export function Mapa({ datos }: { datos: Datos }) {
         esc = Math.min(w / plano.width, h / plano.height);
         ox = (w - plano.width * esc) / 2; oz = (h - plano.height * esc) / 2;
       } else {
-        esc = w / 220;
+        esc = w / 220; // 220 m de lado
         ox = w / 2 - px * esc; oz = h / 2 - pz * esc;
       }
       g.imageSmoothingEnabled = true;
       g.drawImage(plano, ox, oz, plano.width * esc, plano.height * esc);
       if (grande && w > 8) {
         g.font = '600 13px system-ui, sans-serif'; g.textAlign = 'center';
-        const puestos: [number, number, number][] = [];
+        const puestos: [number, number, number][] = []; // rótulos ya puestos: x, y, medio ancho
         const margen = 4;
         const anchoMaximo = w - 2 * margen;
         for (const p of datos.pois) {
@@ -79,6 +88,7 @@ export function Mapa({ datos }: { datos: Datos }) {
           g.fillText(p.nombre, tx, ty, anchoMaximo);
         }
       }
+      // Flecha del jugador (yaw 0 = norte = arriba)
       const x = ox + px * esc, y = oz + pz * esc;
       g.save(); g.translate(x, y); g.rotate(-entrada.yaw);
       g.fillStyle = '#d2452f'; g.strokeStyle = '#fff'; g.lineWidth = 2;

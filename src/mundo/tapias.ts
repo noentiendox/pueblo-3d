@@ -3,6 +3,11 @@ import { azar, caja, dentro, type Datos, type TipoTapia } from '../datos';
 import { prisma } from './piezas';
 import { Malla, matiz, type V3 } from './malla';
 
+/**
+ * Tapias de corrales y huertos donde se interrumpe la fila de fachadas (ver `tapias()` en
+ * build.py): muro de mampostería de ~2 m (una de cada cuatro, encalada) con albardilla de teja a
+ * dos aguas, y en las largas un portón de madera. Devuelve también sus dos caras para el choque.
+ */
 const PIEDRAS = ['#b49a72', '#a89070', '#b8a07a', '#a8957a', '#b09670'];
 const ENCALADO = '#ebe6dc', TEJA = '#9a5c46', MADERA = '#6a4a32';
 const GRUESO = 0.5;
@@ -14,6 +19,7 @@ export function mallaTapias(d: Datos, suelo: (x: number, z: number) => number) {
     const pts: [number, number][] = [];
     for (let k = 0; k < t.length; k += 2) pts.push([t[k], t[k + 1]]);
     const tt = d.tapiaTipos?.[n] ?? {};
+    // con un portón puesto a mano, la línea se simplifica: así el tramo del portón es recto y cabe
     tapia(m, suelo, tt.porton_en ? simplificar(pts, 0.3) : pts, tt, 'tapia' + n, segmentos);
   });
   contencion(d, suelo, m, segmentos);
@@ -22,6 +28,7 @@ export function mallaTapias(d: Datos, suelo: (x: number, z: number) => number) {
 
 type Seg = [number, number, number, number];
 
+/** Douglas-Peucker: quita los puntos que se apartan menos de `tol` m de la recta entre sus vecinos. */
 function simplificar(pts: [number, number][], tol: number): [number, number][] {
   if (pts.length < 3) return pts;
   const [a, b] = [pts[0], pts[pts.length - 1]], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
@@ -36,6 +43,13 @@ function simplificar(pts: [number, number][], tol: number): [number, number][] {
 const SILLAR = '#c2aa7c', HIERRO = '#2b2b2b', VERDE_TUBO = '#3f6b45', GRIS = '#8a8d8f';
 const PORTONES = { madera: MADERA, verde: '#3f6e3e', gris: '#8f9497', arco: '#5a3a26' } as const;
 
+/**
+ * Una tapia según su tipo (scripts/cerramientos.json, los retoques a mano):
+ * - piedra / encalada / sillar / tapial / terraza: muro de ~2 m con su remate (teja, losa, piedras
+ *   o barandilla), y portón si lo pide el retoque (o al azar en las de piedra largas);
+ * - poyete: murete bajo con losa plana; verja y barandilla: murete con barrotes que dejan ver;
+ * - jardin: murete de bloque con valla de tablas; malla: murete y malla de simple torsión.
+ */
 function tapia(m: Malla, suelo: (x: number, z: number) => number, pts: [number, number][], tt: TipoTapia, id: string, segs: Seg[]) {
   const tipo = tt.tipo ?? (azar(id) < 0.25 ? 'encalada' : 'piedra');
   const largos = pts.slice(1).map((p, k) => Math.hypot(p[0] - pts[k][0], p[1] - pts[k][1]));
@@ -63,6 +77,8 @@ function tapia(m: Malla, suelo: (x: number, z: number) => number, pts: [number, 
   if (remate === 'teja') matiz(TEJA, azar(id + 't'), 0.08, cRem);
   else if (remate === 'piedras') matiz('#8f8068', azar(id + 't'), 0.05, cRem);
   else cRem.copy(cMuro).offsetHSL(0, -0.03, 0.06);
+  // Portón: el que pide el retoque (en el punto más cercano a porton_en) o, en las de piedra de
+  // más de 7 m sin retoque, una de cada dos al azar
   let porton = -1;
   const pc = tt.porton && tt.porton !== 'no' ? PORTONES[tt.porton] : MADERA;
   if (tt.porton && tt.porton !== 'no' && total > 2.2) {
@@ -97,9 +113,12 @@ function tapia(m: Malla, suelo: (x: number, z: number) => number, pts: [number, 
       m.marco = null;
       if (k === 0) m.quad(P(p0, h, g0 - 0.6), P(p0, -h, g0 - 0.6), P(p0, -h, ya), P(p0, h, ya), cMuro, [-ux, 0, -uz]);
       if (k === pts.length - 2) m.quad(P(p1, -h, g1 - 0.6), P(p1, h, g1 - 0.6), P(p1, h, yb), P(p1, -h, yb), cMuro, [ux, 0, uz]);
+      if (tt.zocalo) for (const s of [h + 0.012, -h - 0.012]) m.quad(P(p0, s, g0 - 0.6), P(p1, s, g1 - 0.6), P(p1, s, g1 + 0.95), P(p0, s, g0 + 0.95), tt.zocalo, [nx * Math.sign(s), 0, nz * Math.sign(s)]);
       if (remate === 'teja') {
         const v = h + 0.1, c = 0.22;
+        m.aspecto = (q) => [(q[0] - ax) * ux + (q[2] - az) * uz, 0.17 + Math.abs((q[0] - ax) * nx + (q[2] - az) * nz), 101, 1];
         for (const s of [1, -1]) m.quad(P(p0, s * v, ya - 0.06), P(p1, s * v, yb - 0.06), P(p1, 0, yb + c), P(p0, 0, ya + c), cRem, [nx * s, 1, nz * s]);
+        m.aspecto = null;
       } else if (remate === 'losa') {
         const v = h + 0.05;
         m.quad(P(p0, v, ya + 0.08), P(p0, -v, ya + 0.08), P(p1, -v, yb + 0.08), P(p1, v, yb + 0.08), cRem, [0, 1, 0]);
@@ -115,6 +134,7 @@ function tapia(m: Malla, suelo: (x: number, z: number) => number, pts: [number, 
         }
       }
     }
+    // Barrotes, tablas o malla encima del murete
     if (reja) {
       const base0 = ya + (remate === 'losa' ? 0.08 : 0), base1 = yb + (remate === 'losa' ? 0.08 : 0), H = reja.h;
       const nPost = Math.max(1, Math.ceil(L / (reja.malla ? 2.5 : 2)));
@@ -131,7 +151,7 @@ function tapia(m: Malla, suelo: (x: number, z: number) => number, pts: [number, 
         if (tt.opaca) prisma(m, mx, mz, ux, uz, L, 0.02, ym + 0.05, ym + H + 0.1, '#2f5a3c');
         else for (const hh of [0.35, 0.75, 1.15]) prisma(m, mx, mz, ux, uz, L, 0.015, ym + hh, ym + hh + 0.015, '#9ea5a9');
       } else {
-        prisma(m, mx, mz, ux, uz, L + 0.04, 0.05, ym + H - 0.05, ym + H, reja.color);
+        prisma(m, mx, mz, ux, uz, L + 0.04, 0.05, ym + H - 0.05, ym + H, reja.color); // pasamanos
         prisma(m, mx, mz, ux, uz, L, 0.03, ym + 0.08, ym + 0.11, reja.color);
         const nb = Math.max(1, Math.round(L / reja.paso));
         for (let i = 1; i < nb; i++) {
@@ -140,6 +160,7 @@ function tapia(m: Malla, suelo: (x: number, z: number) => number, pts: [number, 
         }
       }
     }
+    // Portón
     if (porton >= acum && porton < acum + L - 1.4 && alto > 1.5) {
       const s0 = Math.max(0.2, porton - acum), w = Math.min(tt.porton_w ?? (tt.porton ? 2.3 : 2.6), L - s0 - 0.2);
       if (w > 1.6) {
@@ -149,6 +170,7 @@ function tapia(m: Malla, suelo: (x: number, z: number) => number, pts: [number, 
         for (const s of [h + 0.03, -h - 0.03]) {
           const sg = Math.sign(s), N: V3 = [nx * sg, 0, nz * sg];
           if (tt.porton === 'arco') {
+            // hoja rectangular con medio punto encima, en 8 gajos, y dovelas
             const r = w / 2, yr = gq + hp - r;
             m.quad(P(q0, s, gq), P(q1, s, gq), P(q1, s, yr), P(q0, s, yr), pc, N);
             for (let i = 0; i < 8; i++) {
@@ -171,6 +193,12 @@ function tapia(m: Malla, suelo: (x: number, z: number) => number, pts: [number, 
             }
           }
         }
+        // bastidor de tubo pintado, con sus montantes
+        if (tt.porton_marco) for (const s of [h + 0.045, -h - 0.045]) {
+          const N: V3 = [nx * Math.sign(s), 0, nz * Math.sign(s)], q = (f: number): [number, number] => [ax + ux * (s0 + w * f), az + uz * (s0 + w * f)];
+          for (const f of [0.01, 0.24, 0.48, 0.72, 0.99]) m.quad(P(q(f - 0.009), s, gq), P(q(f + 0.009), s, gq), P(q(f + 0.009), s, gq + hp), P(q(f - 0.009), s, gq + hp), tt.porton_marco, N);
+          for (const y of [gq + 0.06, gq + hp - 0.07]) m.quad(P(q(0), s, y), P(q(1), s, y), P(q(1), s, y + 0.07), P(q(0), s, y + 0.07), tt.porton_marco, N);
+        }
       }
     }
     acum += L;
@@ -178,10 +206,18 @@ function tapia(m: Malla, suelo: (x: number, z: number) => number, pts: [number, 
   }
 }
 
+/**
+ * Muros de contención: donde la calle va encajada y el
+ * terreno sube más de un metro junto al borde, un muro de mampostería (alguno de hormigón) que lo
+ * sostiene, con albardilla; en los altos, una valla de malla encima. Solo en calles del pueblo, no
+ * junto a casas ni tapias.
+ */
 const URBANAS = new Set(['residential', 'living_street', 'unclassified', 'tertiary', 'pedestrian', 'service']);
 function contencion(d: Datos, suelo: (x: number, z: number) => number, m: Malla, segmentos: [number, number, number, number][]) {
   const plantas = d.edificios.map((e) => ({ p: e.p, b: caja(e.p) }));
   const centros = plantas.map((q) => [(q.b.x0 + q.b.x1) / 2, (q.b.z0 + q.b.z1) / 2]);
+  // índices por celdas de 10 m: solo se miran las casas y tapias de alrededor (antes, todas: era
+  // casi la mitad del montaje del pueblo en un móvil)
   const C = 10, celda = (x: number, z: number) => Math.floor(x / C) * 100003 + Math.floor(z / C);
   const indice = <T,>(items: T[], caja_: (t: T) => [number, number, number, number]) => {
     const r = new Map<number, T[]>();
@@ -222,10 +258,11 @@ function contencion(d: Datos, suelo: (x: number, z: number) => number, m: Malla,
       const ux = (bx - ax) / L, uz = (bz - az) / L, n = Math.max(1, Math.round(L / 2));
       for (const sg of [1, -1]) {
         const nx = uz * sg, nz = -ux * sg, borde = c.ancho / 2 + 0.3;
+        // perfil de cada muestra: base al borde y coronación con lo más alto en 3,5 m
         const perfil = Array.from({ length: n + 1 }, (_, i) => {
           const sx = ax + (ux * L * i) / n, sz = az + (uz * L * i) / n, ex = sx + nx * borde, ez = sz + nz * borde, base = suelo(ex, ez);
           let top = base, malo = enCasa(ex, ez) || junto(ex, ez) || !cerca(ex, ez);
-          for (let o = 0.5; o <= 6 && !malo; o += 0.5) {
+          for (let o = 0.5; o <= 6 && !malo; o += 0.5) { // la rejilla de 5 m suaviza el talud: se mira hasta 6 m
             const px = ex + nx * o, pz = ez + nz * o;
             if (enCasa(px, pz)) malo = true;
             top = Math.max(top, suelo(px, pz));
@@ -243,11 +280,12 @@ function contencion(d: Datos, suelo: (x: number, z: number) => number, m: Malla,
           m.marco = { ox: a.ex, oz: a.ez, ux, uz, tipo: horm ? 3 : 2, L: 2 };
           m.quad(B(b.base - 0.4), A(a.base - 0.4), A(ya), B(yb), cMuro, [-nx, 0, -nz]);
           m.marco = null;
-          m.quad(A(ya), A(ya, G), B(yb, G), B(yb), cRem, [0, 1, 0]);
-          m.quad(A(Math.min(a.base, ya - 1)), B(Math.min(b.base, yb - 1)), B(yb, G), A(ya, G), cMuro, [nx, 0, nz]);
+          m.quad(A(ya), A(ya, G), B(yb, G), B(yb), cRem, [0, 1, 0]); // albardilla
+          m.quad(A(Math.min(a.base, ya - 1)), B(Math.min(b.base, yb - 1)), B(yb, G), A(ya, G), cMuro, [nx, 0, nz]); // trasdós (donde el terreno aún no llega)
           m.quad(B(yb - 0.12, -0.06), A(ya - 0.12, -0.06), A(ya, -0.06), B(yb, -0.06), cRem, [-nx, 0, -nz]);
           if (!perfil[i - 1]?.ok) m.quad(A(a.base - 0.4), A(a.base - 0.4, G), A(ya, G), A(ya), cMuro, [-ux, 0, -uz]);
           if (!perfil[i + 2]?.ok) m.quad(B(b.base - 0.4, G), B(b.base - 0.4), B(yb), B(yb, G), cMuro, [ux, 0, uz]);
+          // valla de malla sobre los muros altos: postes y pasamanos de tubo galvanizado
           if (Math.min(a.top - a.base, b.top - b.base) > 1.4 && azar(id + 'v') < 0.6) {
             const pc = (P: (y: number, o?: number) => V3, y: number) => {
               const [x, , z] = P(0, 0.25);
@@ -256,7 +294,7 @@ function contencion(d: Datos, suelo: (x: number, z: number) => number, m: Malla,
             };
             pc(A, ya);
             m.quad(B(yb + 1.24, 0.25), A(ya + 1.24, 0.25), A(ya + 1.3, 0.25), B(yb + 1.3, 0.25), '#8d9296', [-nx, 0, -nz]);
-            for (const h of [0.15, 0.55, 0.9]) m.quad(B(yb + h, 0.25), A(ya + h, 0.25), A(ya + h + 0.025, 0.25), B(yb + h + 0.025, 0.25), '#9aa1a6', [-nx, 0, -nz]);
+            for (const h of [0.15, 0.55, 0.9]) m.quad(B(yb + h, 0.25), A(ya + h, 0.25), A(ya + h + 0.025, 0.25), B(yb + h + 0.025, 0.25), '#9aa1a6', [-nx, 0, -nz]); // alambres
           }
           segmentos.push([a.ex, a.ez, b.ex, b.ez]);
         }

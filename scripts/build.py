@@ -6,13 +6,24 @@ import statistics
 import struct
 import sys
 
-from PIL import Image, ImageDraw, ImageFilter
+try:
+    from PIL import Image, ImageDraw, ImageFilter
+except ImportError:
+    sys.exit('Falta Pillow. Con «npm run datos» se instala solo; a mano: python3 -m pip install Pillow')
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(RAIZ, 'data', 'raw')
 OUT = os.path.join(RAIZ, 'public', 'data')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fetch import S, N, W, E, MS, MN, MW, ME, CONFIG
+
+def leer(nombre, defecto):
+    ruta = os.path.join(RAIZ, 'scripts', nombre)
+    return json.load(open(ruta, encoding='utf-8')) if os.path.exists(ruta) else defecto
+
+
+# Lo que las fuentes traen mal, corregido a mano (ver AGENTS.md)
+RETOQUES = leer('retoques.json', {})
 
 PASO_CASCO = 5
 PASO_ENTORNO = 25
@@ -676,7 +687,7 @@ ZOCALOS = [('burdeos', '#7c2a26'), ('marrón', '#5a3a2a'), ('naranja', '#c8723a'
 
 def rasgos(f):
     n = f.get('n', '').lower()
-    r = {k: v for k, v in f.items() if k not in ('n', 'h')}
+    r = {k: v for k, v in f.items() if k not in ('n', 'h', 'en', 'otras_en', 'solo')}
 
     def tras(*palabras):
         for w in palabras:
@@ -718,10 +729,74 @@ def rasgos(f):
         r['po'] = 'metal' if 'metálic' in n or 'garaje' in n else 'madera'
     if 'terraza' in n:
         r['te'] = 1
+    r.update({k: f[k] for k in ('zc', 'hm', 'pb', 'pj', 'rc', 'q', 'al', 'bc', 'mi', 'ch', 'rj', 'po', 'te') if k in f})
     return r
 
 
+def cadena(k, lado, partes_, todos):
+    """Fachada completa: la pared `lado` del trozo k y las que la continúan en los demás trozos de la
+    misma parcela (el Catastro parte una casa en trozos por alturas). De izquierda a derecha vista
+    desde la calle: [(trozo, x0, z0, x1, z1)]."""
+    paredes = []
+    for j, ring in partes_:
+        s = -1 if area(ring) > 0 else 1
+        for i in range(len(ring)):
+            p, q = ring[i], ring[(i + 1) % len(ring)]
+            L = math.dist(p, q)
+            if L < 0.4 or not (a_la_calle(ring, i, todos) or L < 1):
+                continue
+            # (nz, -nx) apunta a la derecha de quien mira la pared desde la calle
+            nx, nz = (q[1] - p[1]) * s, -(q[0] - p[0]) * s
+            izq, der = (p, q) if (q[0] - p[0]) * nz - (q[1] - p[1]) * nx > 0 else (q, p)
+            paredes.append((j, *izq, *der))
+    igual = lambda a, b: math.dist(a, b) < 0.45
+    ini = next((w for w in paredes if w[0] == k and ((igual(w[1:3], lado[:2]) and igual(w[3:], lado[2:])) or (igual(w[1:3], lado[2:]) and igual(w[3:], lado[:2])))), None)
+    if ini is None:
+        return [(k, *lado)]
+    rumbo = lambda w: math.atan2(w[4] - w[2], w[3] - w[1])
+    recto = lambda a, b: abs(math.remainder(rumbo(a) - rumbo(b), math.tau)) < math.radians(25)
+    fila = [ini]
+    while True:
+        s = next((w for w in paredes if w not in fila and igual(w[1:3], fila[-1][3:]) and recto(w, fila[-1])), None)
+        a = next((w for w in paredes if w not in fila and w != s and igual(w[3:], fila[0][1:3]) and recto(w, fila[0])), None)
+        if not s and not a:
+            return fila
+        fila = ([a] if a else []) + fila + ([s] if s else [])
+
+
+def repartir(fila, h):
+    """Reparte la composición `h` de una fachada entre sus paredes, con la posición de cada hueco."""
+    largos = [math.dist(w[1:3], w[3:]) for w in fila]
+    total = sum(largos)
+    res = [[] for _ in fila]
+    for piso in h.split('/'):
+        vanos = piso.split()
+        m = min(0.6, total * 0.12)
+        cortes = [[] for _ in fila]
+        for i, t in enumerate(vanos):
+            g = re.match(r'([A-Za-z_])(?:@([\d.]+))?(:[\d.]+)?(-)?$', t)
+            if g[1] == '_':
+                continue
+            s = total * float(g[2]) / 100 if g[2] else m + (i + 0.5) * (total - 2 * m) / len(vanos)
+            j, ini = 0, 0.0
+            while j < len(fila) - 1 and s > ini + largos[j]:
+                ini += largos[j]
+                j += 1
+            ancho = float(g[3][1:]) if g[3] else {'G': 2.6, 'A': 2.2, 'P': 1.1, 'M': 1.8}.get(g[1], 0.9)
+            borde = min(largos[j] / 2, ancho / 2 + 0.3)  # que no pise la junta entre dos trozos
+            u = min(max(s - ini, borde), largos[j] - borde)
+            cortes[j].append(f"{g[1]}@{round(100 * u / largos[j], 1):g}{g[3] or ''}{g[4] or ''}")
+        for j, c in enumerate(cortes):
+            if c:
+                c[-1] = c[-1].rstrip('-')
+            res[j].append(' '.join(c) or '_')
+    return ['/'.join(r) for r in res]
+
+
 def fachadas(edificios, proy):
+    """Junta las fichas de scripts/fachadas.json (de revisar las fotos a mano) con la posición y
+    el rumbo de cada foto: a cada edificio de la parcela le pone su ficha, y al fotografiado,
+    además, la pared que sale en la foto (`frente`)."""
     if not os.path.exists(FICHAS):
         return []
     fichas = json.load(open(FICHAS))
@@ -740,24 +815,50 @@ def fachadas(edificios, proy):
         for i in idx:
             edificios[i]['fachada'] = rasgos(ficha)
         g = gps_foto(os.path.join(RAW, 'fachadas', f'{ref}.jpg'))
-        if not g or not idx:
+        if not idx or not (g or ficha.get('en')):
             continue
-        cam = proy.xz(g[0], g[1])
+        cam = proy.xz(g[0], g[1]) if g else ficha['en']
+        g = g or (None, None, None)
         partes_ = [(i, list(zip(edificios[i]['p'][0::2], edificios[i]['p'][1::2]))) for i in idx]
         f = frente_foto(cam, g[2], partes_, todos)
+        def pared_en(px, pz):
+            return min(((k, (r[i][0], r[i][1], r[(i + 1) % len(r)][0], r[(i + 1) % len(r)][1]), 0, 0)
+                     for k, r in partes_ for i in range(len(r))),
+                    key=lambda c: dist_seg((px, pz), c[1][:2], c[1][2:]))
+        if ficha.get('en'):  # la pared buena, por un punto junto a ella
+            f = pared_en(*ficha['en'])
         camaras.append({'ref': ref, 'x': r1(cam[0]), 'z': r1(cam[1]), 'rumbo': round(g[2]) if g[2] is not None else None,
                         'frente': [r1(v) for v in f[1]] if f else None,
                         'dist': r1(f[2]) if f else None, 'desvio': f[3] if f else None})
         if f:
             edificios[f[0]]['fachada']['frente'] = [r1(v) for v in f[1]]
-            if ficha.get('h'):
-                edificios[f[0]]['fachada']['h'] = ficha['h']
+            h = ficha.get('h')
+            if h:
+                n = max(len(p.split()) for p in h.split('/'))
+                fila = cadena(f[0], f[1], partes_, todos)
+                ancho = math.dist(f[1][:2], f[1][2:])
+                # Fachada de varios trozos: si se han medido los huecos o no caben en uno solo
+                if len(fila) > 1 and not ficha.get('solo') and ('@' in h or ancho / n < 2.2):
+                    for w, hw in zip(fila, repartir(fila, h)):
+                        fa, lado = edificios[w[0]]['fachada'], [r1(v) for v in w[1:]]
+                        if 'h' not in fa and (w[0] != f[0] or lado in (fa['frente'], fa['frente'][2:] + fa['frente'][:2])):
+                            fa['frente'], fa['h'] = lado, hw
+                        else:
+                            fa.setdefault('otras', []).append({'frente': lado, 'h': hw})
+                else:
+                    edificios[f[0]]['fachada']['h'] = h
+        for o in ficha.get('otras_en', []):  # otras paredes con su composición, por un punto junto a ellas
+            k, lado = pared_en(*o['en'])[:2]
+            fila = cadena(k, lado, partes_, todos)
+            for w, hw in zip(fila, repartir(fila, o['h'])):
+                edificios[w[0]]['fachada'].setdefault('otras', []).append({'frente': [r1(v) for v in w[1:]], 'h': hw})
+    # Fichas de un trozo suelto (scripts/calle.json): sustituyen a la de la parcela
     calle = json.load(open(CALLE)) if os.path.exists(CALLE) else {}
     for ed in edificios:
         f = calle.get(ed['id'])
         if f:
             ed['fachada'] = rasgos(f)
-            if f.get('h') and f.get('frente'):
+            if f.get('h') and f.get('frente'):  # composición propia en la pared que se indica
                 ed['fachada']['h'] = f['h']
     return camaras
 
@@ -1065,7 +1166,7 @@ def main():
     def altura(x, z):
         return muestrear(casco, x, z) if en_rejilla(casco, x, z) else muestrear(entorno, x, z)
 
-    partes = edificios_catastro(proy)
+    partes = [p for p in edificios_catastro(proy) if p['id'] not in RETOQUES.get('quitar', [])]
     orto = Orto(os.path.join(RAW, 'orto.jpg'), proy)
     odx, odz, mejora = orto.estimar_desfase([p['rings'][0] for p in partes])
     print(f'Desfase ortofoto→Catastro: dx={odx} m, dz={odz} m (contraste ×{mejora:.2f})')
@@ -1102,7 +1203,7 @@ def main():
         ed = {
             'id': p['id'],
             'p': plano(ext_s),
-            'plantas': p['plantas'],
+            'plantas': RETOQUES.get('plantas', {}).get(p['id'], p['plantas']),
             'h0': r1(min(muestras)),
             'h1': r1(max(muestras)),
             'color': orto.color(p['rings']),
@@ -1185,6 +1286,9 @@ def main():
             pois.append({'nombre': nombre, 'tipo': clase, 'x': r1(pos[0]),
                          'y': r1(altura(*pos)), 'z': r1(pos[1]), 'osm': f"{e['type']}/{e['id']}"})
 
+    for nombre, clase, x, z in RETOQUES.get('sitios', []):
+        pois.append({'nombre': nombre, 'tipo': clase, 'x': r1(x), 'y': r1(altura(x, z)), 'z': r1(z)})
+
     bosques = [list(zip(z_['p'][0::2], z_['p'][1::2])) for z_ in zonas if z_['tipo'] == 'bosque']
     anillo = lambda z_: list(zip(z_['p'][0::2], z_['p'][1::2]))
     piscinas = [anillo(z_) for z_ in zonas if z_['tipo'] == 'piscina']
@@ -1193,6 +1297,9 @@ def main():
     cespedes = [anillo(z_) for z_ in zonas if z_['tipo'] == 'verde'] + recintos
     cipresales = [anillo(z_) for z_ in zonas if z_['tipo'] == 'cementerio']
     arbs = arboles(orto, casco, [p['rings'][0] for p in partes], bosques, cauces, cespedes, recintos, cipresales)
+    fuera = RETOQUES.get('sin_arboles', [])
+    arbs = [a for a in arbs if not any(x0 <= a[0] <= x1 and z0 <= a[1] <= z1 for x0, x1, z0, z1 in fuera)]
+    arbs += RETOQUES.get('arboles', [])
     print(f"Árboles: {len(arbs)} ({sum(a[3] == 3 for a in arbs)} cipreses)")
 
     tap = tapias(calles, edificios, zonas)
@@ -1248,6 +1355,7 @@ def main():
                      '[x0,y0,z0,x1,y1,z1,…].'),
         'origen': {'lat': lat0, 'lon': lon0, 'alt': alt0,
                    'nombre': CONFIG.get('nombre', 'Pueblo')},
+        **{k: CONFIG[k] for k in ('piedra', 'inicio') if k in CONFIG},
         'metrosPorGrado': {'lat': round(proy.mlat, 3), 'lon': round(proy.mlon, 3)},
         'terreno': {
             'archivo': 'terreno.bin',

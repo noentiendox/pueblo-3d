@@ -1,56 +1,79 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
+import { TONO } from './mundo/tono';
 import { cargarDatos, type Datos } from './datos';
-import { SENS_DEDO, SENS_RATON, TACTIL, capturarRaton, entrada, getUi, girar, setUi, useUi, ventanaAbierta } from './entrada';
-import { Mundo } from './mundo/Mundo';
+import { SENS_RATON, TACTIL, capturarRaton, getUi, girar, setUi, useUi, ventanaAbierta } from './entrada';
+import { Mundo, montarPueblo, type Pueblo } from './mundo/Mundo';
+import { MandosTactiles } from './ui/Mandos';
 import { Mapa } from './ui/Mapa';
+import { Nota } from './ui/Nota';
+import config from '../config.json';
 
 export default function App() {
-  const [datos, setDatos] = useState<Datos | null>(null);
+  const [datos, setDatos] = useState<Datos | null>(null), [pueblo, setPueblo] = useState<Pueblo | null>(null);
   useEffect(() => {
-    cargarDatos().then((d) => { setDatos(d); setUi({ cargado: true }); }, (e) => setUi({ error: String(e) }));
+    // `cargado` se pone al dibujarse los primeros fotogramas (Arranque, en Mundo.tsx): antes el botón
+    // se podía tocar con el teléfono todavía montando el pueblo, y no respondía
+    cargarDatos().then(async (d) => {
+      const p = await montarPueblo(d, (avance) => setUi({ avance }));
+      setDatos(d); setPueblo(p);
+    }).catch((e) => setUi({ error: String(e) }));
   }, []);
   return (
     <>
-      {datos && (
-        <Canvas shadows={!TACTIL} dpr={[1, TACTIL ? 1.5 : 2]} camera={{ fov: TACTIL ? 72 : 68, near: 0.1, far: 9000 }}
-          gl={{ antialias: true, powerPreference: 'high-performance' }}>
-          <Mundo datos={datos} />
+      {datos && pueblo && (
+        <Canvas shadows frameloop="never" dpr={[1, TACTIL ? 1.5 : 2]} camera={{ fov: TACTIL ? 72 : 68, near: 0.1, far: 9000 }}
+          gl={{ antialias: true, powerPreference: 'high-performance', toneMapping: TONO }}>
+          <Mundo datos={datos} pueblo={pueblo} />
         </Canvas>
       )}
-      {TACTIL ? <MandosTactiles /> : <RatonEscritorio />}
+      <MandosTactiles />
+      {!TACTIL && <RatonEscritorio />}
       <Rotulo />
       {datos && <Mapa datos={datos} />}
       {datos && <Creditos texto={datos.attribution.texto} />}
+      {datos && import.meta.env.DEV && <Nota />}
       <Entrada />
+      <Perdido />
     </>
   );
 }
 
+/** Pantalla de entrada: título, cómo se anda y botón. Vuelve a salir al soltar el ratón (Esc). */
 function Entrada() {
+  const avance = useUi((u) => u.avance), [quiere, setQuiere] = useState(() => '__quiere' in window); // ha tocado antes de tiempo: se entra solo al acabar
   const dentro = useUi((u) => u.dentro), cargado = useUi((u) => u.cargado), error = useUi((u) => u.error);
   if (dentro) return null;
   const entrar = () => {
-    if (!cargado) return;
-    if (!TACTIL) capturarRaton();
+    if (error) return;
+    if (!cargado) { setQuiere(true); return; }
+    if (!getUi().tactil) capturarRaton();
     else document.documentElement.requestFullscreen?.().catch(() => {});
     setUi({ dentro: true });
   };
+  if (quiere && cargado) queueMicrotask(() => { setQuiere(false); entrar(); });
   return (
-    <div className="entrada" onClick={entrar}>
+    <div className="entrada" onClick={() => entrar()}>
       <div className="tarjeta">
-        <h1>Pueblo 3D</h1>
-        <p className="sub">demo</p>
-        <p>Un pueblo generado a partir de datos abiertos.</p>
-        <button disabled={!cargado}>{error ? 'No se han podido cargar los datos' : cargado ? 'Entrar' : 'Cargando…'}</button>
-        <p className="nota">Datos: Catastro, IGN y OpenStreetMap.</p>
+        <h1>{config.nombre}</h1>
+        <p className="sub">{config.sitio}</p>
+        <p>Recorre el pueblo en 3D, calle a calle.</p>
+        <button className={quiere && !cargado ? 'cargando' : ''} aria-busy={quiere && !cargado} style={{ '--avance': `${Math.round(avance * 100)}%` } as React.CSSProperties}>
+          {error ? 'No se han podido cargar los datos' : quiere && !cargado ? 'Entrando…' : 'Entrar al pueblo'}
+        </button>
+        <p className="nota">Hecho con datos abiertos del Catastro, el IGN y OpenStreetMap. Detalles aproximados.</p>
       </div>
     </div>
   );
 }
 
+/**
+ * Escritorio: el ratón mira con el puntero capturado. Si se suelta con Esc, vuelve la entrada
+ * (salvo con una ventana abierta, que lo suelta a propósito). Estando dentro sin el ratón
+ * capturado (el navegador lo rechazó, un enlace ?go, se cerró una ventana), un clic lo captura.
+ */
 function RatonEscritorio() {
-  const dentro = useUi((u) => u.dentro), raton = useUi((u) => u.raton), ventana = false;
+  const dentro = useUi((u) => u.dentro), raton = useUi((u) => u.raton), ventana = useUi((u) => u.nota || u.tactil);
   useEffect(() => {
     const mover = (e: MouseEvent) => { if (document.pointerLockElement) girar(e.movementX, e.movementY, SENS_RATON); };
     const cambio = () => {
@@ -70,42 +93,13 @@ function RatonEscritorio() {
   return <div className="aviso-raton">Haz clic para mirar con el ratón</div>;
 }
 
-function MandosTactiles() {
-  const dentro = useUi((u) => u.dentro);
-  const joy = useRef<{ id: number; x: number; y: number } | null>(null);
-  const mira = useRef<{ id: number; x: number; y: number } | null>(null);
-  const [pomo, setPomo] = useState<{ x: number; y: number; dx: number; dy: number } | null>(null);
-  const R = 56;
-  if (!dentro) return null;
-  const abajo = (e: React.PointerEvent) => {
-    (e.target as Element).setPointerCapture(e.pointerId);
-    if (e.clientX < innerWidth / 2 && !joy.current) {
-      joy.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
-      setPomo({ x: e.clientX, y: e.clientY, dx: 0, dy: 0 });
-    } else if (!mira.current) mira.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
-  };
-  const mueve = (e: React.PointerEvent) => {
-    const j = joy.current, m = mira.current;
-    if (j && e.pointerId === j.id) {
-      let dx = e.clientX - j.x, dy = e.clientY - j.y;
-      const l = Math.hypot(dx, dy);
-      if (l > R) { dx *= R / l; dy *= R / l; }
-      entrada.joyX = dx / R; entrada.joyY = dy / R;
-      setPomo({ x: j.x, y: j.y, dx, dy });
-    } else if (m && e.pointerId === m.id) {
-      girar(e.clientX - m.x, e.clientY - m.y, SENS_DEDO);
-      m.x = e.clientX; m.y = e.clientY;
-    }
-  };
-  const arriba = (e: React.PointerEvent) => {
-    if (joy.current?.id === e.pointerId) { joy.current = null; entrada.joyX = entrada.joyY = 0; setPomo(null); }
-    if (mira.current?.id === e.pointerId) mira.current = null;
-  };
+/** El teléfono ha tirado los gráficos (le faltaba memoria, o venía de otra aplicación) y no vuelven solos. */
+function Perdido() {
+  const perdido = useUi((u) => u.perdido);
+  if (!perdido) return null;
   return (
-    <div className="tactil" onPointerDown={abajo} onPointerMove={mueve} onPointerUp={arriba} onPointerCancel={arriba}>
-      {pomo
-        ? <div className="joy" style={{ left: pomo.x, top: pomo.y }}><div className="pomo" style={{ transform: `translate(${pomo.dx}px, ${pomo.dy}px)` }} /></div>
-        : <div className="joy fantasma"><div className="pomo" /></div>}
+    <div className="entrada" onClick={() => location.reload()}>
+      <div className="tarjeta"><p>El teléfono ha parado los gráficos para ahorrar memoria.</p><button>Volver al pueblo</button></div>
     </div>
   );
 }
@@ -116,6 +110,7 @@ function Rotulo() {
   return <div className="rotulo">{lugar}</div>;
 }
 
+/** Créditos obligatorios (Catastro, IGN CC BY 4.0, OSM ODbL): siempre a la vista, abreviados. */
 function Creditos({ texto }: { texto: string }) {
   const [abierto, setAbierto] = useState(false);
   return (
